@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
-FROM docker.io/library/golang:1.27.3@sha256:f20d83a83e18dbd2a4714b8ffd4b30b287b6243962dd75608e86abcc63ba4efc AS commander-build
+FROM docker.io/library/golang:1.27.3@sha256:2920bb124f1a2e12a1d39f0cab756ae0068441ee1da7655dec7f5e374944095b AS commander-build
 # nathanmartins/mtg-mcp v3.2.1 (peeled release commit).
 ARG COMMANDER_REVISION=5c91e7dfaf82a60e919d0dd7acb5a33400daf852
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
@@ -17,16 +17,18 @@ RUN git init && git remote add origin https://github.com/nathanmartins/mtg-mcp.g
 
 # Verified wheels bootstrap trust updates without using an old pip CA bundle.
 FROM scratch AS python-trust
-ADD --checksum=sha256:fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 \
-    https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl /pip-26.2.2-py3-none-any.whl
-ADD --checksum=sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b \
-    https://files.pythonhosted.org/packages/c4/51/29046e48f693c54e5b7412216d447a1d8362c9653148d98c02cdf65fa733/certifi-2026.10.19-py3-none-any.whl /certifi-2026.10.19-py3-none-any.whl
+ADD --checksum=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13 \
+    https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl /pip-26.3-py3-none-any.whl
+ADD --checksum=sha256:e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1 \
+    https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl /certifi-2026.10.23-py3-none-any.whl
 
 FROM scratch AS node-release
-ADD --checksum=sha256:6170b2d474e1c626f43cff3adc118df9fe3b573258a4fc3d850c8dbc6b079bbd \
-    https://nodejs.org/dist/v26.12.1/node-v26.12.1-linux-x64.tar.xz /node.tar.xz
+ARG NODE_ARCH=x64
+ARG NODE_SHA256=d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997
+ADD --checksum=sha256:${NODE_SHA256} \
+    https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-${NODE_ARCH}.tar.xz /node.tar.xz
 
-FROM fedora45-approved-beta
+FROM registry.fedoraproject.org/fedora:45@sha256:c15d8d6067038f1d6b10d8e1b8440f787a474fe6dc641ef77a5c74b1bf01a05d
 RUN --mount=type=bind,from=node-release,source=/node.tar.xz,target=/tmp/node.tar.xz \
     dnf -y upgrade \
     && dnf -y install systemd python3.14 ca-certificates libatomic libstdc++ tar xz \
@@ -35,7 +37,7 @@ RUN --mount=type=bind,from=node-release,source=/node.tar.xz,target=/tmp/node.tar
     && ln -s /usr/local/bin/node /usr/bin/node \
     && ln -s /usr/local/bin/npm /usr/bin/npm \
     && ln -s /usr/local/bin/npx /usr/bin/npx \
-    && test "$(/usr/bin/node --version)" = "v26.12.1" \
+    && test "$(/usr/bin/node --version)" = "v26.13.0" \
     && ln -s /usr/bin/python3.14 /usr/local/bin/python3 \
     && dnf clean all && rm -rf /var/cache/dnf \
     && systemctl mask getty.target console-getty.service systemd-logind.service \
@@ -44,14 +46,14 @@ ENV container=podman PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     MTG_HOST=0.0.0.0 \
     MTG_COMMANDER_ENABLED=true MTG_ARCHIDEKT_ENABLED=true
 RUN --mount=type=bind,from=python-trust,target=/tmp/python-trust \
-    python3 -c "import ensurepip, pathlib, shutil, sysconfig; seed = pathlib.Path(sysconfig.get_config_var('WHEEL_PKG_DIR') or pathlib.Path(ensurepip.__file__).with_name('_bundled')); [p.unlink() for p in seed.glob('pip-*.whl')]; shutil.copy('/tmp/python-trust/pip-26.2.2-py3-none-any.whl', seed); source = pathlib.Path(ensurepip.__file__); text = source.read_text(); old = ensurepip._PIP_VERSION; assert text.count(old) == 1; source.write_text(text.replace(old, '26.2.2')); ensurepip._PIP_VERSION = '26.2.2'; assert ensurepip.version() == '26.2.2'" \
-    && PYTHONPATH=/tmp/python-trust/pip-26.2.2-py3-none-any.whl python3 -m pip install --break-system-packages --no-index --upgrade /tmp/python-trust/*.whl \
-    && python3 -c "import ensurepip, pip, certifi, pip._vendor.certifi as bundled; assert ensurepip.version() == '26.2.2'; assert pip.__version__ == '26.2.2'; assert certifi.__version__ == '2026.10.19'; assert bundled.__version__ == '2026.10.19'"
+    python3 -c "import ensurepip, pathlib, shutil, sysconfig; seed = pathlib.Path(sysconfig.get_config_var('WHEEL_PKG_DIR') or pathlib.Path(ensurepip.__file__).with_name('_bundled')); [p.unlink() for p in seed.glob('pip-*.whl')]; shutil.copy('/tmp/python-trust/pip-26.3-py3-none-any.whl', seed); source = pathlib.Path(ensurepip.__file__); text = source.read_text(); old = ensurepip._PIP_VERSION; assert text.count(old) == 1; source.write_text(text.replace(old, '26.3')); ensurepip._PIP_VERSION = '26.3'; assert ensurepip.version() == '26.3'" \
+    && PYTHONPATH=/tmp/python-trust/pip-26.3-py3-none-any.whl python3 -m pip install --break-system-packages --no-index --upgrade /tmp/python-trust/*.whl \
+    && python3 -c "import ensurepip, pip, certifi, pip._vendor.certifi as bundled; assert ensurepip.version() == '26.3'; assert pip.__version__ == '26.3'; assert certifi.__version__ == '2026.10.23'; assert bundled.__version__ == '2026.10.23'"
 WORKDIR /opt/mtg
 COPY requirements.txt package.json package-lock.json ./
 RUN python3 -m pip install --no-cache-dir -r requirements.txt \
     && python3 -m pip check \
-    && python3 -c "import ensurepip, pip, certifi, pip._vendor.certifi as bundled; assert ensurepip.version() == '26.2.2'; assert pip.__version__ == '26.2.2'; assert certifi.__version__ == '2026.10.19'; assert bundled.__version__ == '2026.10.19'" \
+    && python3 -c "import ensurepip, pip, certifi, pip._vendor.certifi as bundled; assert ensurepip.version() == '26.3'; assert pip.__version__ == '26.3'; assert certifi.__version__ == '2026.10.23'; assert bundled.__version__ == '2026.10.23'" \
     && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force
 COPY --from=commander-build /mtg-mcp /usr/local/bin/mtg-mcp
@@ -61,7 +63,7 @@ COPY utils/ ./utils/
 COPY systemd/*.service /etc/systemd/system/
 RUN sed -i 's|/usr/bin/python3 |/usr/local/bin/python3 |' /etc/systemd/system/mtg-*.service \
     && systemctl enable mtg-commander.service mtg-archidekt.service
-LABEL io.safrano9999.nodejs.version="26.12.1" \
+LABEL io.safrano9999.nodejs.version="26.13.0" \
       org.opencontainers.image.title="safrano9999-mtg" \
       org.opencontainers.image.description="Fedora 45: Commander research and Archidekt deck MCP services" \
       org.opencontainers.image.source="https://github.com/safrano9999/safrano9999-mtg"
@@ -71,5 +73,5 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD python3 -c 'import os,urllib.request; [urllib.request.urlopen("http://127.0.0.1:"+str(port)+"/healthz",timeout=4).read() for name,port in [("ARCHIDEKT",8000),("COMMANDER",8001)] if os.getenv("MTG_"+name+"_ENABLED","true") != "false"]'
 ENTRYPOINT ["/sbin/init"]
 
-LABEL org.opencontainers.image.base.name="Fedora-Container-Base-Generic-45_Beta-1.3.x86_64" \
-      org.opencontainers.image.base.digest="sha256:5f6c3c965a3af6b0faa21efc46ab46b9acfb1e1a8f69cec63fd6e44bdcf270cb"
+LABEL org.opencontainers.image.base.name="registry.fedoraproject.org/fedora:45" \
+      org.opencontainers.image.base.digest="sha256:c15d8d6067038f1d6b10d8e1b8440f787a474fe6dc641ef77a5c74b1bf01a05d"

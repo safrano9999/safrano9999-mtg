@@ -26,11 +26,37 @@ permissions:
   contents: read
   packages: write
 jobs:
-  build-test-publish:
+  release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Select one release for both architectures
+        id: version
+        env:
+          REQUESTED_TAG: ${{ inputs.image_tag }}
+        run: |
+          version="${REQUESTED_TAG:-$(date -u +%Y.%-m.%-d)}"
+          [[ "$version" =~ ^[A-Za-z0-9_.-]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+  build-test-publish:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            node_arch: x64
+            node_sha256: d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            node_arch: arm64
+            node_sha256: 406fe3fbde1c054adff8b297c16fdb5af6659db327c1ac8acd46b56ef1af9a92
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
-      IMAGE_NAME: ghcr.io/safrano9999/safrano9999-mtg
+      IMAGE_NAME: ghcr.io/safrano9999/safrano9999-mtg-${{ matrix.arch }}
       DOCKER_BUILD_RECORD_UPLOAD: "false"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -38,7 +64,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "26.12.1"
+          node-version: "26.13.0"
       - name: Test Archidekt implementation
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
@@ -47,27 +73,11 @@ jobs:
       - name: Resolve tags
         id: tags
         env:
-          REQUESTED_TAG: ${{ inputs.image_tag }}
+          REQUESTED_TAG: ${{ needs.release.outputs.version }}
         run: |
           version="${REQUESTED_TAG:-$(date -u +%Y.%-m.%-d)}"
           [[ "$version" =~ ^[A-Za-z0-9_.-]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Check out pinned Fedora OCI policy
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: safrano9999/fedora45-ai-safrano9999
-          ref: 49b5f4c1cfc257a80a8a739b2c0bc32dab32e00f
-          path: build/fedora-policy
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.github/scripts/prepare-fedora-beta.py
-            /upgrade-loop/build_dependencies.py
-            /upgrade-loop/build-dependencies-whitelist.json
-            /fedora45-ai-core-pre/Containerfile
-      - name: Verify approved Fedora OCI context
-        id: fedora
-        run: python3 build/fedora-policy/.github/scripts/prepare-fedora-beta.py
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -79,8 +89,10 @@ jobs:
         with:
           context: .
           file: .github/scripts/Containerfile
-          platforms: linux/amd64
-          build-contexts: ${{ steps.fedora.outputs.context }}
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            NODE_ARCH=${{ matrix.node_arch }}
+            NODE_SHA256=${{ matrix.node_sha256 }}
           pull: true
           load: true
           tags: ${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.version }}
@@ -133,7 +145,30 @@ jobs:
           PUSH_LATEST: ${{ inputs.push_latest }}
         run: |
           docker push "${IMAGE_NAME}:${IMAGE_TAG}"
+
+  publish-manifest:
+    needs: [release, build-test-publish]
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_NAME: ghcr.io/safrano9999/safrano9999-mtg
+      IMAGE_TAG: ${{ needs.release.outputs.version }}
+      PUSH_LATEST: ${{ inputs.push_latest }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish only after both native test suites pass
+        run: |
+          set -euo pipefail
+          tags=(--tag "$IMAGE_NAME:$IMAGE_TAG")
           if [ "$PUSH_LATEST" = true ]; then
-            docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:latest"
-            docker push "${IMAGE_NAME}:latest"
+            tags+=(--tag "$IMAGE_NAME:latest")
+            for arch in amd64 arm64; do
+              docker buildx imagetools create --tag "$IMAGE_NAME-$arch:latest" "$IMAGE_NAME-$arch:$IMAGE_TAG"
+            done
           fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE_NAME-amd64:$IMAGE_TAG" "$IMAGE_NAME-arm64:$IMAGE_TAG"
+          docker buildx imagetools inspect --raw "$IMAGE_NAME:$IMAGE_TAG" | jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]'
