@@ -1,6 +1,7 @@
 """Serve one persistent MTG stdio backend over authenticated MCP HTTP."""
 
 import asyncio
+import base64
 import os
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from fastmcp.server import create_proxy
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from mcp.types import Icon
 from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 
@@ -34,8 +36,10 @@ async def main(component):
     instructions = f"Hinterlegte Archidekt-Decks: {decks}." if decks else None
     # Both upstreams use initialize-based MCP. Keep their cache/login alive.
     async with Client(transport, mode="legacy") as backend:
+        logo = base64.b64encode((root / "branding" / "favicon.png").read_bytes()).decode("ascii")
         bridge = create_proxy(
             backend, name=f"mtg-{component}", auth=auth,
+            icons=[Icon(src="data:image/png;base64," + logo, mimeType="image/png")],
             instructions=instructions, provider_error_strategy="raise",
         )
 

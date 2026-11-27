@@ -51,6 +51,8 @@ async def main():
                 assert {"get_archidekt_user_decks", "get_archidekt_deck", "get_card_image"} <= names
                 version = subprocess.check_output(["mtg-mcp", "--version"], text=True)
                 assert version.startswith("mtg-mcp version 3.2.1 "), version
+            icons = client.initialize_result.serverInfo.icons
+            assert icons and icons[0].src.startswith("data:image/png;base64,iVBOR"), component
             instructions = client.initialize_result.instructions
             assert instructions == (f"Hinterlegte Archidekt-Decks: {decks}." if decks else None), instructions
             assert await client.ping()
