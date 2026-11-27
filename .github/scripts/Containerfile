@@ -58,6 +58,7 @@ RUN python3 -m pip install --no-cache-dir -r requirements.txt \
     && npm cache clean --force
 COPY --from=commander-build /mtg-mcp /usr/local/bin/mtg-mcp
 COPY --from=commander-build /src/LICENSE /usr/share/licenses/mtg-commander/LICENSE
+COPY branding/ ./branding/
 COPY index.js server.py LICENSE ./
 COPY utils/ ./utils/
 COPY systemd/*.service /etc/systemd/system/

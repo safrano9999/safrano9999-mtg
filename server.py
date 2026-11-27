@@ -9,7 +9,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from fastmcp.server import create_proxy
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
-from starlette.responses import PlainTextResponse
+from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 
 async def main(component):
@@ -38,6 +38,18 @@ async def main(component):
             backend, name=f"mtg-{component}", auth=auth,
             instructions=instructions, provider_error_strategy="raise",
         )
+
+        @bridge.custom_route("/favicon.png", methods=["GET", "HEAD"])
+        async def favicon(_request):
+            return FileResponse(root / "branding" / "favicon.png", media_type="image/png")
+
+        @bridge.custom_route("/", methods=["GET", "HEAD"])
+        async def landing(_request):
+            title = "Archidekt MCP" if component == "archidekt" else "MTG Commander MCP"
+            return HTMLResponse(f'<!doctype html><html lang="en"><head><meta name="citadel-page-role" '
+                                f'content="mcp-discovery"><title>{title}</title>'
+                                f'<link rel="icon" href="/favicon.png"></head>'
+                                f'<body><h1>{title}</h1><p>MCP endpoint: /mcp</p></body></html>')
 
         @bridge.custom_route("/healthz", methods=["GET"])
         async def health(_request):
