@@ -11,7 +11,27 @@ from fastmcp.client.transports import StdioTransport
 from fastmcp.server import create_proxy
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from mcp.types import Icon
+from starlette.datastructures import Headers
+from starlette.middleware import Middleware
 from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
+
+
+class BrowserLanding:
+    """Serve the public page on browser navigation to the MCP endpoint."""
+
+    def __init__(self, app, page):
+        self.app = app
+        self.page = page
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http" and scope["method"] in {"GET", "HEAD"}
+                and scope["path"] in {"/mcp", "/mcp/"}):
+            accept = Headers(scope=scope).get("accept", "").lower()
+            media = {item.strip() for item in accept.split(",")}
+            if "text/html" in media and "text/event-stream" not in accept:
+                await self.page(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 async def main(component):
@@ -37,9 +57,18 @@ async def main(component):
     # Both upstreams use initialize-based MCP. Keep their cache/login alive.
     async with Client(transport, mode="legacy") as backend:
         logo = base64.b64encode((root / "branding" / "favicon.png").read_bytes()).decode("ascii")
+        icon_uri = "data:image/png;base64," + logo
+        title = "Archidekt MCP" if component == "archidekt" else "MTG Commander MCP"
+        page = HTMLResponse(
+            f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="citadel-page-role" content="mcp-discovery"><title>{title}</title>'
+            f'<link rel="icon" type="image/png" href="{icon_uri}"></head>'
+            f'<body><h1>{title}</h1><p>MCP endpoint: /mcp</p></body></html>',
+            headers={"Vary": "Accept"},
+        )
         bridge = create_proxy(
             backend, name=f"mtg-{component}", auth=auth,
-            icons=[Icon(src="data:image/png;base64," + logo, mimeType="image/png")],
+            icons=[Icon(src=icon_uri, mimeType="image/png")],
             instructions=instructions, provider_error_strategy="raise",
         )
 
@@ -49,11 +78,7 @@ async def main(component):
 
         @bridge.custom_route("/", methods=["GET", "HEAD"])
         async def landing(_request):
-            title = "Archidekt MCP" if component == "archidekt" else "MTG Commander MCP"
-            return HTMLResponse(f'<!doctype html><html lang="en"><head><meta name="citadel-page-role" '
-                                f'content="mcp-discovery"><title>{title}</title>'
-                                f'<link rel="icon" href="/favicon.png"></head>'
-                                f'<body><h1>{title}</h1><p>MCP endpoint: /mcp</p></body></html>')
+            return page
 
         @bridge.custom_route("/healthz", methods=["GET"])
         async def health(_request):
@@ -65,6 +90,7 @@ async def main(component):
 
         await bridge.run_async(
             transport="http", host=os.environ.get("MTG_HOST", "0.0.0.0"),
+            middleware=[Middleware(BrowserLanding, page=page)],
             port=port, path="/mcp", stateless=False, show_banner=False,
         )
 

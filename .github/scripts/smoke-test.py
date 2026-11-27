@@ -2,11 +2,22 @@
 # Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
 """Check service selection and MCP HTTP using only synthetic credentials."""
 import asyncio
+import base64
 import os
 import subprocess
+from html.parser import HTMLParser
 
 import httpx
 from fastmcp import Client
+
+
+class Favicon(HTMLParser):
+    href = ""
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "link" and attrs.get("rel") == "icon":
+            self.href = attrs.get("href", "")
 
 
 async def main():
@@ -32,7 +43,16 @@ async def main():
                 continue
             health = await http.get(url + "/healthz")
             assert health.status_code == 200, (component, health.status_code)
+            title = "Archidekt MCP" if component == "archidekt" else "MTG Commander MCP"
+            page = await http.get(url + "/mcp", headers={"Accept": "text/html"})
+            assert page.status_code == 200 and f"<title>{title}</title>" in page.text
+            favicon = Favicon()
+            favicon.feed(page.text)
+            assert favicon.href.startswith("data:image/png;base64,")
+            assert base64.b64decode(favicon.href.split(",", 1)[1]).startswith(b"\x89PNG\r\n\x1a\n")
             if token:
+                stream = await http.get(url + "/mcp", headers={"Accept": "text/event-stream"})
+                assert stream.status_code == 401
                 for headers in [{}, {"Authorization": "Bearer invalid-test-token"}]:
                     response = await http.post(url + "/mcp", headers=headers, json={
                         "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -52,7 +72,7 @@ async def main():
                 version = subprocess.check_output(["mtg-mcp", "--version"], text=True)
                 assert version.startswith("mtg-mcp version 3.2.1 "), version
             icons = client.initialize_result.serverInfo.icons
-            assert icons and icons[0].src.startswith("data:image/png;base64,iVBOR"), component
+            assert icons and icons[0].src == favicon.href, component
             instructions = client.initialize_result.instructions
             assert instructions == (f"Hinterlegte Archidekt-Decks: {decks}." if decks else None), instructions
             assert await client.ping()
